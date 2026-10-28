@@ -194,6 +194,9 @@ print(f"Majority-class baseline (full dataset): {baseline:.3f}")
 # 5. TRAIN AND EVALUATE THE CLASSIFIERS
 # ------------------------------------------------------------
 
+class_labels = sorted(y.unique())
+per_class_f1 = {}  # F1 of every class for every model
+
 # 5.1 Logistic Regression
 print("\n========== 5.1 LOGISTIC REGRESSION ==========")
 X_train, X_test, y_train, y_test = train_test_split(
@@ -216,6 +219,9 @@ log_accuracy = accuracy_score(y_test, log_pred)
 log_precision = precision_score(y_test, log_pred, average="weighted", zero_division=0)
 log_recall = recall_score(y_test, log_pred, average="weighted", zero_division=0)
 log_f1 = f1_score(y_test, log_pred, average="weighted", zero_division=0)
+log_logloss = log_loss(y_test, log_prob, labels=log_model.steps[-1][1].classes_)
+log_macro_f1 = f1_score(y_test, log_pred, average="macro", zero_division=0)
+per_class_f1["Logistic Regression"] = f1_score(y_test, log_pred, average=None, labels=class_labels, zero_division=0)
 
 # 5.2 Decision Tree
 print("\n========== 5.2 DECISION TREE ==========")
@@ -239,6 +245,9 @@ tree_accuracy = accuracy_score(y_test, tree_pred)
 tree_precision = precision_score(y_test, tree_pred, average="weighted", zero_division=0)
 tree_recall = recall_score(y_test, tree_pred, average="weighted", zero_division=0)
 tree_f1 = f1_score(y_test, tree_pred, average="weighted", zero_division=0)
+tree_logloss = log_loss(y_test, tree_prob, labels=tree_model.steps[-1][1].classes_)
+tree_macro_f1 = f1_score(y_test, tree_pred, average="macro", zero_division=0)
+per_class_f1["Decision Tree"] = f1_score(y_test, tree_pred, average=None, labels=class_labels, zero_division=0)
 
 # 5.3 Random Forest
 print("\n========== 5.3 RANDOM FOREST ==========")
@@ -262,6 +271,9 @@ forest_accuracy = accuracy_score(y_test, forest_pred)
 forest_precision = precision_score(y_test, forest_pred, average="weighted", zero_division=0)
 forest_recall = recall_score(y_test, forest_pred, average="weighted", zero_division=0)
 forest_f1 = f1_score(y_test, forest_pred, average="weighted", zero_division=0)
+forest_logloss = log_loss(y_test, forest_prob, labels=forest_model.steps[-1][1].classes_)
+forest_macro_f1 = f1_score(y_test, forest_pred, average="macro", zero_division=0)
+per_class_f1["Random Forest"] = f1_score(y_test, forest_pred, average=None, labels=class_labels, zero_division=0)
 
 # 5.4 Gradient Boosting
 print("\n========== 5.4 GRADIENT BOOSTING ==========")
@@ -285,6 +297,36 @@ boost_accuracy = accuracy_score(y_test, boost_pred)
 boost_precision = precision_score(y_test, boost_pred, average="weighted", zero_division=0)
 boost_recall = recall_score(y_test, boost_pred, average="weighted", zero_division=0)
 boost_f1 = f1_score(y_test, boost_pred, average="weighted", zero_division=0)
+boost_logloss = log_loss(y_test, boost_prob, labels=boost_model.steps[-1][1].classes_)
+boost_macro_f1 = f1_score(y_test, boost_pred, average="macro", zero_division=0)
+per_class_f1["Gradient Boosting"] = f1_score(y_test, boost_pred, average=None, labels=class_labels, zero_division=0)
+
+
+# ---- Extra: confusion matrix and feature importance for the best model (Gradient Boosting)
+from sklearn.metrics import confusion_matrix
+cm = confusion_matrix(y_test, boost_pred, labels=class_labels)
+plt.figure(figsize=(8, 6))
+sns.heatmap(cm, annot=True, fmt="d", cmap="Blues",
+            xticklabels=class_labels, yticklabels=class_labels)
+plt.title("Confusion Matrix - Gradient Boosting")
+plt.xlabel("Predicted class")
+plt.ylabel("Actual class")
+plt.xticks(rotation=45, ha="right")
+finish("confusion_matrix_gradient_boosting.png")
+
+# Impurity-based importance added up per original feature
+gb_importance = boost_model.steps[-1][1].feature_importances_
+gb_names = boost_model.steps[0][1].get_feature_names_out()
+importance_by_feature = {}
+for fname, value in zip(gb_names, gb_importance):
+    original = fname.split("__")[1]
+    for col in categorical_cols:          # one-hot columns -> original column
+        if original.startswith(col):
+            original = col
+    importance_by_feature[original] = importance_by_feature.get(original, 0) + value
+print("\nGradient Boosting feature importance:")
+for k_, v_ in sorted(importance_by_feature.items(), key=lambda kv: -kv[1]):
+    print(f"  {k_}: {v_:.3f}")
 
 # 5.5 Support Vector Machine (SVM)
 print("\n========== 5.5 SUPPORT VECTOR MACHINE ==========")
@@ -312,28 +354,41 @@ svm_accuracy = accuracy_score(y_test, svm_pred)
 svm_precision = precision_score(y_test, svm_pred, average="weighted", zero_division=0)
 svm_recall = recall_score(y_test, svm_pred, average="weighted", zero_division=0)
 svm_f1 = f1_score(y_test, svm_pred, average="weighted", zero_division=0)
+svm_logloss = log_loss(y_test, svm_prob, labels=svm_model.steps[-1][1].classes_)
+svm_macro_f1 = f1_score(y_test, svm_pred, average="macro", zero_division=0)
+per_class_f1["SVM"] = f1_score(y_test, svm_pred, average=None, labels=class_labels, zero_division=0)
 
 results = [
-    {"Model": "Logistic Regression", "Accuracy": log_accuracy, "F1 Score": log_f1},
-    {"Model": "Decision Tree", "Accuracy": tree_accuracy, "F1 Score": tree_f1},
-    {"Model": "Random Forest", "Accuracy": forest_accuracy, "F1 Score": forest_f1},
-    {"Model": "Gradient Boosting", "Accuracy": boost_accuracy, "F1 Score": boost_f1},
-    {"Model": "SVM", "Accuracy": svm_accuracy, "F1 Score": svm_f1},
+    {"Model": "Logistic Regression", "Accuracy": log_accuracy, "F1 Score": log_f1,
+     "Macro F1": log_macro_f1, "Log Loss": log_logloss},
+    {"Model": "Decision Tree", "Accuracy": tree_accuracy, "F1 Score": tree_f1,
+     "Macro F1": tree_macro_f1, "Log Loss": tree_logloss},
+    {"Model": "Random Forest", "Accuracy": forest_accuracy, "F1 Score": forest_f1,
+     "Macro F1": forest_macro_f1, "Log Loss": forest_logloss},
+    {"Model": "Gradient Boosting", "Accuracy": boost_accuracy, "F1 Score": boost_f1,
+     "Macro F1": boost_macro_f1, "Log Loss": boost_logloss},
+    {"Model": "SVM", "Accuracy": svm_accuracy, "F1 Score": svm_f1,
+     "Macro F1": svm_macro_f1, "Log Loss": svm_logloss},
 ]
 # ------------------------------------------------------------
 # 6. COMPARE CLASSIFIERS
 # ------------------------------------------------------------
 results_df = pd.DataFrame([
     {"Model": "Logistic Regression", "Accuracy": log_accuracy, "Precision": log_precision,
-     "Recall": log_recall, "F1 Score": log_f1},
+     "Recall": log_recall, "F1 Score": log_f1,
+     "Macro F1": log_macro_f1, "Log Loss": log_logloss},
     {"Model": "Decision Tree", "Accuracy": tree_accuracy, "Precision": tree_precision,
-     "Recall": tree_recall, "F1 Score": tree_f1},
+     "Recall": tree_recall, "F1 Score": tree_f1,
+     "Macro F1": tree_macro_f1, "Log Loss": tree_logloss},
     {"Model": "Random Forest", "Accuracy": forest_accuracy, "Precision": forest_precision,
-     "Recall": forest_recall, "F1 Score": forest_f1},
+     "Recall": forest_recall, "F1 Score": forest_f1,
+     "Macro F1": forest_macro_f1, "Log Loss": forest_logloss},
     {"Model": "Gradient Boosting", "Accuracy": boost_accuracy, "Precision": boost_precision,
-     "Recall": boost_recall, "F1 Score": boost_f1},
+     "Recall": boost_recall, "F1 Score": boost_f1,
+     "Macro F1": boost_macro_f1, "Log Loss": boost_logloss},
     {"Model": "SVM", "Accuracy": svm_accuracy, "Precision": svm_precision,
-     "Recall": svm_recall, "F1 Score": svm_f1}
+     "Recall": svm_recall, "F1 Score": svm_f1,
+     "Macro F1": svm_macro_f1, "Log Loss": svm_logloss}
 ])
 
 print("\\n========== MODEL COMPARISON ==========")
@@ -353,3 +408,19 @@ plt.tight_layout()
 plt.savefig("model_comparison.png", dpi=200, bbox_inches="tight")
 plt.show()
 plt.close()
+
+# ------------------------------------------------------------
+# 7. EXTRA OUTPUTS USED IN THE REPORT
+# ------------------------------------------------------------
+pd.DataFrame(per_class_f1, index=class_labels).round(2).to_csv("per_class_f1.csv")
+print("\nF1 score for each class and model:")
+print(pd.DataFrame(per_class_f1, index=class_labels).round(2).to_string())
+
+plt.figure(figsize=(7, 4))
+plt.bar(results_df["Model"], results_df["Log Loss"])
+plt.axhline(np.log(len(class_labels)), color="k", linestyle="--", label="Uniform guess (ln 11)")
+plt.ylabel("Log loss (lower is better)")
+plt.title("Log Loss of the Five Classifiers")
+plt.xticks(rotation=15, ha="right")
+plt.legend()
+finish("log_loss_comparison.png")
