@@ -8,6 +8,8 @@
 import warnings
 warnings.filterwarnings("ignore", category=FutureWarning)
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -25,6 +27,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
 from sklearn.svm import SVC
+from sklearn.dummy import DummyClassifier
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.metrics import (
     accuracy_score,
@@ -33,7 +36,8 @@ from sklearn.metrics import (
     f1_score,
     log_loss,
     classification_report,
-    make_scorer
+    confusion_matrix,
+    balanced_accuracy_score
 )
 
 sns.set_theme(style="whitegrid")
@@ -48,16 +52,45 @@ def finish(name):
     plt.close()
 
 
+def find_dataset(pattern="2026-08-city-of-london-street*.csv"):
+    """Search the usual folders (and their subfolders) for the CSV file."""
+    home = Path.home()
+    search_dirs = [
+        Path.cwd(),
+        home / "OneDrive" / "Desktop",
+        home / "Desktop",
+        home / "Downloads",
+        home / "OneDrive" / "Documents",
+        home / "Documents",
+    ]
+    # Check directly inside each folder first, as this is fast.
+    for folder in search_dirs:
+        match = next(folder.glob(pattern), None)
+        if match:
+            return match
+    # Then look in subfolders (skip the current folder, which could be huge).
+    for folder in search_dirs[1:]:
+        match = next(folder.rglob(pattern), None)
+        if match:
+            return match
+
+    # Not found automatically: ask for the path.
+    print(f"Could not find a file matching {pattern}")
+    typed = input("Paste the full path of the CSV file: ").strip().strip('"')
+    if Path(typed).is_file():
+        return Path(typed)
+    raise SystemExit(
+        "File not found. If you downloaded a .zip from police.uk, "
+        "right-click it, choose 'Extract All', and run the script again."
+    )
+
+
 # ------------------------------------------------------------
 # 1. LOAD DATASET
 # ------------------------------------------------------------
-FILE = "2026-08-city-of-london-street.csv"
-try:
-    df = pd.read_csv(FILE)
-except FileNotFoundError:
-    raise SystemExit(
-        f"{FILE} not found. Put the CSV file in the same folder as this script."
-    )
+FILE = find_dataset()
+print("Loading:", FILE)
+df = pd.read_csv(FILE)
 
 print("========== ORIGINAL DATASET ==========")
 print("Shape:", df.shape)
@@ -69,7 +102,7 @@ print("Duplicate rows before cleaning:", df.duplicated().sum())
 # 2. DATA CLEANING
 # ------------------------------------------------------------
 df.columns = df.columns.str.strip()
-df = df.replace(r"^\\s*$", np.nan, regex=True)
+df = df.replace(r"^\s*$", np.nan, regex=True)
 
 for col in ["Longitude", "Latitude"]:
     df[col] = pd.to_numeric(df[col], errors="coerce")
@@ -100,11 +133,11 @@ df["Crime type"] = df["Crime type"].replace(dict.fromkeys(rare, "Other crime"))
 df = df.reset_index(drop=True)
 df.to_csv("cleaned_crime_data.csv", index=False)
 
-print("\\n========== CLEANED DATASET ==========")
+print("\n========== CLEANED DATASET ==========")
 print("Cleaned shape:", df.shape)
 print("Crime types:", df["Crime type"].nunique())
 print(df["Crime type"].value_counts())
-print("\\nMissing values after cleaning:\\n", df.isnull().sum())
+print("\nMissing values after cleaning:\n", df.isnull().sum())
 
 # ------------------------------------------------------------
 # 3. EXPLORATORY DATA ANALYSIS (EDA)
@@ -187,124 +220,73 @@ preprocessor = ColumnTransformer(
     sparse_threshold=0
 )
 
-baseline = y.value_counts(normalize=True).max()
-print(f"Majority-class baseline (full dataset): {baseline:.3f}")
-
 # ------------------------------------------------------------
-# 5. TRAIN AND EVALUATE THE CLASSIFIERS
+# 5. TRAIN AND EVALUATE: every model gets the same data splits
 # ------------------------------------------------------------
-
 class_labels = sorted(y.unique())
-per_class_f1 = {}  # F1 of every class for every model
 
-# 5.1 Logistic Regression
-print("\n========== 5.1 LOGISTIC REGRESSION ==========")
+models = {
+    "Baseline (most frequent)": DummyClassifier(strategy="most_frequent"),
+    "Logistic Regression": LogisticRegression(max_iter=2000, class_weight="balanced", random_state=42),
+    "Decision Tree": DecisionTreeClassifier(max_depth=10, class_weight="balanced", random_state=42),
+    "Random Forest": RandomForestClassifier(n_estimators=200, class_weight="balanced", random_state=42, n_jobs=-1),
+    # Gradient Boosting has no class_weight option, so compare Macro F1 too.
+    "Gradient Boosting": GradientBoostingClassifier(n_estimators=100, max_depth=3, random_state=42),
+    "SVM": CalibratedClassifierCV(SVC(kernel="rbf", class_weight="balanced"), method="sigmoid", cv=3),
+}
+
 X_train, X_test, y_train, y_test = train_test_split(
     X, y, test_size=0.20, random_state=42, stratify=y
 )
-log_model = make_pipeline(
-    preprocessor,
-    LogisticRegression(max_iter=2000, class_weight="balanced", random_state=42)
-)
-log_model.fit(X_train, y_train)
-log_pred = log_model.predict(X_test)
-log_prob = log_model.predict_proba(X_test)
-print("Accuracy:", round(accuracy_score(y_test, log_pred), 4))
-print("Precision:", round(precision_score(y_test, log_pred, average="weighted", zero_division=0), 4))
-print("Recall:", round(recall_score(y_test, log_pred, average="weighted", zero_division=0), 4))
-print("F1 Score:", round(f1_score(y_test, log_pred, average="weighted", zero_division=0), 4))
-print("Log Loss:", round(log_loss(y_test, log_prob, labels=log_model.steps[-1][1].classes_), 4))
-print(classification_report(y_test, log_pred, zero_division=0))
-log_accuracy = accuracy_score(y_test, log_pred)
-log_precision = precision_score(y_test, log_pred, average="weighted", zero_division=0)
-log_recall = recall_score(y_test, log_pred, average="weighted", zero_division=0)
-log_f1 = f1_score(y_test, log_pred, average="weighted", zero_division=0)
-log_logloss = log_loss(y_test, log_prob, labels=log_model.steps[-1][1].classes_)
-log_macro_f1 = f1_score(y_test, log_pred, average="macro", zero_division=0)
-per_class_f1["Logistic Regression"] = f1_score(y_test, log_pred, average=None, labels=class_labels, zero_division=0)
+cv = RepeatedStratifiedKFold(n_splits=5, n_repeats=5, random_state=42)
+scoring = {"acc": "accuracy", "bal": "balanced_accuracy", "f1": "f1_macro"}
 
-# 5.2 Decision Tree
-print("\n========== 5.2 DECISION TREE ==========")
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.20, random_state=43, stratify=y
-)
-tree_model = make_pipeline(
-    preprocessor,
-    DecisionTreeClassifier(max_depth=10, class_weight="balanced", random_state=42)
-)
-tree_model.fit(X_train, y_train)
-tree_pred = tree_model.predict(X_test)
-tree_prob = tree_model.predict_proba(X_test)
-print("Accuracy:", round(accuracy_score(y_test, tree_pred), 4))
-print("Precision:", round(precision_score(y_test, tree_pred, average="weighted", zero_division=0), 4))
-print("Recall:", round(recall_score(y_test, tree_pred, average="weighted", zero_division=0), 4))
-print("F1 Score:", round(f1_score(y_test, tree_pred, average="weighted", zero_division=0), 4))
-print("Log Loss:", round(log_loss(y_test, tree_prob, labels=tree_model.steps[-1][1].classes_), 4))
-print(classification_report(y_test, tree_pred, zero_division=0))
-tree_accuracy = accuracy_score(y_test, tree_pred)
-tree_precision = precision_score(y_test, tree_pred, average="weighted", zero_division=0)
-tree_recall = recall_score(y_test, tree_pred, average="weighted", zero_division=0)
-tree_f1 = f1_score(y_test, tree_pred, average="weighted", zero_division=0)
-tree_logloss = log_loss(y_test, tree_prob, labels=tree_model.steps[-1][1].classes_)
-tree_macro_f1 = f1_score(y_test, tree_pred, average="macro", zero_division=0)
-per_class_f1["Decision Tree"] = f1_score(y_test, tree_pred, average=None, labels=class_labels, zero_division=0)
+rows, per_class_f1, fitted, preds = [], {}, {}, {}
+for name, clf in models.items():
+    model = make_pipeline(preprocessor, clf)
+    scores = cross_validate(model, X, y, cv=cv, scoring=scoring)
+    model.fit(X_train, y_train)
+    pred = model.predict(X_test)
+    prob = model.predict_proba(X_test)
+    fitted[name], preds[name] = model, pred
+    weighted = dict(average="weighted", zero_division=0)
+    rows.append({
+        "Model": name,
+        "Accuracy": accuracy_score(y_test, pred),
+        "Precision": precision_score(y_test, pred, **weighted),
+        "Recall": recall_score(y_test, pred, **weighted),
+        "F1 Score": f1_score(y_test, pred, **weighted),
+        "Macro F1": f1_score(y_test, pred, average="macro", zero_division=0),
+        "Balanced Acc": balanced_accuracy_score(y_test, pred),
+        "Log Loss": log_loss(y_test, prob, labels=model.classes_),
+        "CV Accuracy": scores["test_acc"].mean(),
+        "CV Accuracy SD": scores["test_acc"].std(),
+        "CV Balanced Acc": scores["test_bal"].mean(),
+        "CV Macro F1": scores["test_f1"].mean(),
+    })
+    per_class_f1[name] = f1_score(y_test, pred, average=None, labels=class_labels, zero_division=0)
+    print(f"\n========== {name.upper()} ==========")
+    print(classification_report(y_test, pred, zero_division=0))
 
-# 5.3 Random Forest
-print("\n========== 5.3 RANDOM FOREST ==========")
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.20, random_state=44, stratify=y
-)
-forest_model = make_pipeline(
-    preprocessor,
-    RandomForestClassifier(n_estimators=200, class_weight="balanced", random_state=42, n_jobs=-1)
-)
-forest_model.fit(X_train, y_train)
-forest_pred = forest_model.predict(X_test)
-forest_prob = forest_model.predict_proba(X_test)
-print("Accuracy:", round(accuracy_score(y_test, forest_pred), 4))
-print("Precision:", round(precision_score(y_test, forest_pred, average="weighted", zero_division=0), 4))
-print("Recall:", round(recall_score(y_test, forest_pred, average="weighted", zero_division=0), 4))
-print("F1 Score:", round(f1_score(y_test, forest_pred, average="weighted", zero_division=0), 4))
-print("Log Loss:", round(log_loss(y_test, forest_prob, labels=forest_model.steps[-1][1].classes_), 4))
-print(classification_report(y_test, forest_pred, zero_division=0))
-forest_accuracy = accuracy_score(y_test, forest_pred)
-forest_precision = precision_score(y_test, forest_pred, average="weighted", zero_division=0)
-forest_recall = recall_score(y_test, forest_pred, average="weighted", zero_division=0)
-forest_f1 = f1_score(y_test, forest_pred, average="weighted", zero_division=0)
-forest_logloss = log_loss(y_test, forest_prob, labels=forest_model.steps[-1][1].classes_)
-forest_macro_f1 = f1_score(y_test, forest_pred, average="macro", zero_division=0)
-per_class_f1["Random Forest"] = f1_score(y_test, forest_pred, average=None, labels=class_labels, zero_division=0)
+# ------------------------------------------------------------
+# 6. COMPARE CLASSIFIERS
+# ------------------------------------------------------------
+results_df = pd.DataFrame(rows)
+print("\n========== MODEL COMPARISON ==========")
+print(results_df.round(4).to_string(index=False))
+results_df.to_csv("model_comparison.csv", index=False)
 
-# 5.4 Gradient Boosting
-print("\n========== 5.4 GRADIENT BOOSTING ==========")
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.20, random_state=45, stratify=y
-)
-boost_model = make_pipeline(
-    preprocessor,
-    GradientBoostingClassifier(n_estimators=100, max_depth=3, random_state=42)
-)
-boost_model.fit(X_train, y_train)
-boost_pred = boost_model.predict(X_test)
-boost_prob = boost_model.predict_proba(X_test)
-print("Accuracy:", round(accuracy_score(y_test, boost_pred), 4))
-print("Precision:", round(precision_score(y_test, boost_pred, average="weighted", zero_division=0), 4))
-print("Recall:", round(recall_score(y_test, boost_pred, average="weighted", zero_division=0), 4))
-print("F1 Score:", round(f1_score(y_test, boost_pred, average="weighted", zero_division=0), 4))
-print("Log Loss:", round(log_loss(y_test, boost_prob, labels=boost_model.steps[-1][1].classes_), 4))
-print(classification_report(y_test, boost_pred, zero_division=0))
-boost_accuracy = accuracy_score(y_test, boost_pred)
-boost_precision = precision_score(y_test, boost_pred, average="weighted", zero_division=0)
-boost_recall = recall_score(y_test, boost_pred, average="weighted", zero_division=0)
-boost_f1 = f1_score(y_test, boost_pred, average="weighted", zero_division=0)
-boost_logloss = log_loss(y_test, boost_prob, labels=boost_model.steps[-1][1].classes_)
-boost_macro_f1 = f1_score(y_test, boost_pred, average="macro", zero_division=0)
-per_class_f1["Gradient Boosting"] = f1_score(y_test, boost_pred, average=None, labels=class_labels, zero_division=0)
+results_df.set_index("Model")[["CV Accuracy", "CV Balanced Acc", "CV Macro F1"]].plot(
+    kind="bar", figsize=(12, 6), ylim=(0, 1))
+plt.title("Cross-validated Comparison of Classifiers")
+plt.ylabel("Score")
+plt.xticks(rotation=15, ha="right")
+finish("model_comparison.png")
 
-
-# ---- Extra: confusion matrix and feature importance for the best model (Gradient Boosting)
-from sklearn.metrics import confusion_matrix
-cm = confusion_matrix(y_test, boost_pred, labels=class_labels)
+# ------------------------------------------------------------
+# 7. EXTRA OUTPUTS
+# ------------------------------------------------------------
+cm = confusion_matrix(y_test, preds["Gradient Boosting"], labels=class_labels)
 plt.figure(figsize=(8, 6))
 sns.heatmap(cm, annot=True, fmt="d", cmap="Blues",
             xticklabels=class_labels, yticklabels=class_labels)
@@ -314,113 +296,23 @@ plt.ylabel("Actual class")
 plt.xticks(rotation=45, ha="right")
 finish("confusion_matrix_gradient_boosting.png")
 
-# Impurity-based importance added up per original feature
-gb_importance = boost_model.steps[-1][1].feature_importances_
-gb_names = boost_model.steps[0][1].get_feature_names_out()
-importance_by_feature = {}
-for fname, value in zip(gb_names, gb_importance):
+boost = fitted["Gradient Boosting"]
+importance = {}
+for fname, value in zip(boost[0].get_feature_names_out(), boost[-1].feature_importances_):
     original = fname.split("__")[1]
-    for col in categorical_cols:          # one-hot columns -> original column
+    for col in categorical_cols:
         if original.startswith(col):
             original = col
-    importance_by_feature[original] = importance_by_feature.get(original, 0) + value
+    importance[original] = importance.get(original, 0) + value
 print("\nGradient Boosting feature importance:")
-for k_, v_ in sorted(importance_by_feature.items(), key=lambda kv: -kv[1]):
-    print(f"  {k_}: {v_:.3f}")
+for key, value in sorted(importance.items(), key=lambda kv: -kv[1]):
+    print(f"  {key}: {value:.3f}")
 
-# 5.5 Support Vector Machine (SVM)
-print("\n========== 5.5 SUPPORT VECTOR MACHINE ==========")
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.20, random_state=46, stratify=y
-)
-svm_model = make_pipeline(
-    preprocessor,
-    CalibratedClassifierCV(
-        estimator=SVC(kernel="rbf", class_weight="balanced"),
-        method="sigmoid",
-        cv=3
-    )
-)
-svm_model.fit(X_train, y_train)
-svm_pred = svm_model.predict(X_test)
-svm_prob = svm_model.predict_proba(X_test)
-print("Accuracy:", round(accuracy_score(y_test, svm_pred), 4))
-print("Precision:", round(precision_score(y_test, svm_pred, average="weighted", zero_division=0), 4))
-print("Recall:", round(recall_score(y_test, svm_pred, average="weighted", zero_division=0), 4))
-print("F1 Score:", round(f1_score(y_test, svm_pred, average="weighted", zero_division=0), 4))
-print("Log Loss:", round(log_loss(y_test, svm_prob, labels=svm_model.steps[-1][1].classes_), 4))
-print(classification_report(y_test, svm_pred, zero_division=0))
-svm_accuracy = accuracy_score(y_test, svm_pred)
-svm_precision = precision_score(y_test, svm_pred, average="weighted", zero_division=0)
-svm_recall = recall_score(y_test, svm_pred, average="weighted", zero_division=0)
-svm_f1 = f1_score(y_test, svm_pred, average="weighted", zero_division=0)
-svm_logloss = log_loss(y_test, svm_prob, labels=svm_model.steps[-1][1].classes_)
-svm_macro_f1 = f1_score(y_test, svm_pred, average="macro", zero_division=0)
-per_class_f1["SVM"] = f1_score(y_test, svm_pred, average=None, labels=class_labels, zero_division=0)
-
-results = [
-    {"Model": "Logistic Regression", "Accuracy": log_accuracy, "F1 Score": log_f1,
-     "Macro F1": log_macro_f1, "Log Loss": log_logloss},
-    {"Model": "Decision Tree", "Accuracy": tree_accuracy, "F1 Score": tree_f1,
-     "Macro F1": tree_macro_f1, "Log Loss": tree_logloss},
-    {"Model": "Random Forest", "Accuracy": forest_accuracy, "F1 Score": forest_f1,
-     "Macro F1": forest_macro_f1, "Log Loss": forest_logloss},
-    {"Model": "Gradient Boosting", "Accuracy": boost_accuracy, "F1 Score": boost_f1,
-     "Macro F1": boost_macro_f1, "Log Loss": boost_logloss},
-    {"Model": "SVM", "Accuracy": svm_accuracy, "F1 Score": svm_f1,
-     "Macro F1": svm_macro_f1, "Log Loss": svm_logloss},
-]
-# ------------------------------------------------------------
-# 6. COMPARE CLASSIFIERS
-# ------------------------------------------------------------
-results_df = pd.DataFrame([
-    {"Model": "Logistic Regression", "Accuracy": log_accuracy, "Precision": log_precision,
-     "Recall": log_recall, "F1 Score": log_f1,
-     "Macro F1": log_macro_f1, "Log Loss": log_logloss},
-    {"Model": "Decision Tree", "Accuracy": tree_accuracy, "Precision": tree_precision,
-     "Recall": tree_recall, "F1 Score": tree_f1,
-     "Macro F1": tree_macro_f1, "Log Loss": tree_logloss},
-    {"Model": "Random Forest", "Accuracy": forest_accuracy, "Precision": forest_precision,
-     "Recall": forest_recall, "F1 Score": forest_f1,
-     "Macro F1": forest_macro_f1, "Log Loss": forest_logloss},
-    {"Model": "Gradient Boosting", "Accuracy": boost_accuracy, "Precision": boost_precision,
-     "Recall": boost_recall, "F1 Score": boost_f1,
-     "Macro F1": boost_macro_f1, "Log Loss": boost_logloss},
-    {"Model": "SVM", "Accuracy": svm_accuracy, "Precision": svm_precision,
-     "Recall": svm_recall, "F1 Score": svm_f1,
-     "Macro F1": svm_macro_f1, "Log Loss": svm_logloss}
-])
-
-print("\\n========== MODEL COMPARISON ==========")
-print(results_df.round(4).to_string(index=False))
-results_df.to_csv("model_comparison.csv", index=False)
-
-results_df.set_index("Model")[
-    ["Accuracy", "Precision", "Recall", "F1 Score"]
-].plot(kind="bar", figsize=(12, 6), ylim=(0, 1))
-
-plt.title("Comparison of Five Classifiers")
-plt.ylabel("Score")
-plt.xlabel("Model")
-plt.xticks(rotation=15, ha="right")
-plt.legend(loc="best")
-plt.tight_layout()
-plt.savefig("model_comparison.png", dpi=200, bbox_inches="tight")
-plt.show()
-plt.close()
-
-# ------------------------------------------------------------
-# 7. EXTRA OUTPUTS USED IN THE REPORT
-# ------------------------------------------------------------
 pd.DataFrame(per_class_f1, index=class_labels).round(2).to_csv("per_class_f1.csv")
-print("\nF1 score for each class and model:")
-print(pd.DataFrame(per_class_f1, index=class_labels).round(2).to_string())
 
-plt.figure(figsize=(7, 4))
+plt.figure(figsize=(8, 4))
 plt.bar(results_df["Model"], results_df["Log Loss"])
-plt.axhline(np.log(len(class_labels)), color="k", linestyle="--", label="Uniform guess (ln 11)")
 plt.ylabel("Log loss (lower is better)")
-plt.title("Log Loss of the Five Classifiers")
-plt.xticks(rotation=15, ha="right")
-plt.legend()
+plt.title("Log Loss on the Shared Test Set")
+plt.xticks(rotation=20, ha="right")
 finish("log_loss_comparison.png")
