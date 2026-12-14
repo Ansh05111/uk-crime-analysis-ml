@@ -1,168 +1,63 @@
-# UK Police Crime Data Analysis & Classification
+UK Police Crime Data Analysis & Classification
 
-A Python-based data analysis and machine learning project that explores City of London street-level crime records for **August 2026** and compares five supervised classification algorithms for predicting crime type using location-related features.
+Analysis of City of London street-level crime records for August 2026, comparing five classifiers that predict crime type from location.
 
-## Project Overview
+Key finding: Gradient Boosting reached 33.0% cross-validated accuracy, against 25.0% for a most-frequent-class baseline. Location carries some signal, but not enough to predict crime type reliably.
 
-The project analyzes crime records, explores geographical patterns, preprocesses the dataset, and evaluates multiple machine learning classifiers. It also examines the limitations of predicting crime categories using location data alone.
+Dataset
+Source: Police.uk Open Data
+Records: 793 original, 724 after cleaning
+Classes: 11 crime types (categories with fewer than 10 records are grouped into Other crime)
+Method
+Cleaning: handle blank values, convert coordinates to numbers, drop records missing crime type or coordinates, remove duplicate Crime IDs (records without an ID are kept) and filter to UK bounds.
+EDA: crime types, outcomes, map of records and crime type by LSOA area.
+Features: longitude, latitude (standardised) and LSOA name (one-hot encoded). Constant columns are dropped.
+Models: Logistic Regression, Decision Tree, Random Forest, Gradient Boosting and SVM, plus a baseline.
+Evaluation: all models use the same 80:20 stratified split and the same 5-fold cross-validation repeated 5 times.
 
-## Objectives
+Logistic Regression, Decision Tree, Random Forest and SVM use balanced class weights. Gradient Boosting does not.
 
-- Clean and preprocess the crime dataset.
-- Perform exploratory data analysis (EDA).
-- Visualize crime-type distributions and geographical patterns.
-- Train and evaluate five classification models.
-- Compare model performance using standard evaluation metrics.
-- Understand the effects of class imbalance and limited input features.
-
-## Dataset
-
-- **Source:** [Police.uk Open Data](https://data.police.uk/data/)
-- **Dataset:** City of London street-level crime records
-- **Reporting period:** August 2026
-- **Original records:** 793
-- **Records after cleaning:** 724
-- **Crime classes after preprocessing:** 11
-
-The dataset contains crime categories, geographical coordinates, LSOA area information, and recorded outcome information.
-
-## Data Preprocessing
-
-The preprocessing pipeline includes:
-
-- Standardizing column names and handling blank values.
-- Converting longitude and latitude to numeric values.
-- Removing records with missing crime type or coordinates.
-- Checking duplicate Crime IDs while retaining records without an ID.
-- Filtering coordinates using broad UK geographic bounds.
-- Grouping rare crime categories into `Other crime`.
-- Scaling numerical features and one-hot encoding categorical features.
-
-The cleaned dataset is saved as `cleaned_crime_data.csv`.
-
-## Exploratory Data Analysis
-
-The project generates visualizations to explore:
-
-- **Crime Type Distribution:** Counts of records across crime categories.
-- **Crime Outcomes:** The most frequent recorded outcome categories.
-- **Geographic Distribution:** Crime-record coordinates around central London.
-- **Crime Type by LSOA Area:** Distribution of crime categories across frequently occurring areas.
-
-## Machine Learning Models
-
-Five supervised classification algorithms are implemented:
-
-1. Logistic Regression
-2. Decision Tree
-3. Random Forest
-4. Gradient Boosting
-5. Support Vector Machine (SVM)
-
-The models use longitude, latitude, and LSOA area name as candidate input features. Numerical features are standardized, and categorical features are one-hot encoded through a scikit-learn pipeline.
-
-Each model uses an 80:20 stratified train-test split. Different random seeds are used for the individual model splits.
-
-## Model Evaluation
-
-The classifiers are evaluated using:
-
-- **Accuracy**
-- **Weighted Precision**
-- **Weighted Recall**
-- **Weighted F1 Score**
-- **Macro F1 Score**
-- **Log Loss**
-
-Additional outputs include a classification report, a Gradient Boosting confusion matrix, and feature-importance estimates.
-
-### Current Results
-
-In the current reported experiment, Gradient Boosting achieved approximately **30.3% accuracy** and a **0.285 weighted F1 score**. Its accuracy was modestly higher than the approximately 25% majority-class baseline.
-
-These results indicate that location-related features alone have limited ability to distinguish crime categories in this dataset. Performance may vary across classes, particularly for categories with fewer examples.
-
-**Important:** Each classifier uses a different train-test split, so the results are not a strict head-to-head comparison on identical test records.
-
-## Technologies Used
-
-- Python
-- Pandas
-- NumPy
-- Matplotlib
-- Seaborn
-- Scikit-learn
-
-## Project Outputs
-
-The script generates the following files:
-
-| File | Description |
-|---|---|
-| `cleaned_crime_data.csv` | Preprocessed crime dataset |
-| `model_comparison.csv` | Evaluation metrics for the five classifiers |
-| `model_comparison.png` | Comparison of Accuracy, Precision, Recall, and F1 Score |
-| `eda_crime_types.png` | Crime-type distribution |
-| `eda_outcomes.png` | Crime outcome distribution, when the required column is available |
-| `eda_map.png` | Geographic distribution of crime records |
-| `eda_lsoa_by_type.png` | Crime types across the eight most frequent LSOA areas, when available |
-| `confusion_matrix_gradient_boosting.png` | Gradient Boosting confusion matrix |
-| `log_loss_comparison.png` | Log-loss comparison across classifiers |
-| `per_class_f1.csv` | Per-class F1 scores for each classifier |
-
-## Installation
-
-Ensure Python 3.9 or later is installed.
-
-Install the required libraries:
-
-```bash
+Results
+Model	CV accuracy	Test accuracy	Test weighted F1	CV balanced accuracy	CV macro F1
+Gradient Boosting	33.0%	32.4%	0.309	0.222	0.214
+SVM	22.1%	26.2%	0.151	0.098	0.054
+Random Forest	21.2%	22.1%	0.228	0.231	0.182
+Decision Tree	20.0%	20.0%	0.199	0.212	0.170
+Logistic Regression	15.9%	12.4%	0.140	0.109	0.085
+Baseline (most frequent)	25.0%	24.8%	0.099	0.091	0.036
+Gradient Boosting leads on accuracy and macro F1. Random Forest is slightly higher on balanced accuracy.
+Several models score below the baseline on accuracy. Class weighting is a likely reason, as it shifts predictions towards rarer classes.
+Macro F1 is low for every model, so performance across crime types is weak.
+In Gradient Boosting, longitude (0.52) and latitude (0.39) have the highest feature importance, followed by LSOA name (0.10).
+How to run
+bash
 pip install pandas numpy matplotlib seaborn scikit-learn
-```
-
-## How to Run
-
-1. Clone or download this repository.
-2. Place the dataset file `2026-08-city-of-london-street.csv` in the same folder as `project.py`.
-3. Install the required Python libraries.
-4. Run the script:
-
-```bash
 python project.py
-```
 
-The cleaned dataset, model evaluation results, and plots will be generated in the working directory.
+Download the dataset as 2026-08-city-of-london-street.csv. The script looks in the current folder, Desktop, Downloads and Documents, and asks for the path if it can't find the file.
 
-## Limitations
+Outputs
+File	Description
+cleaned_crime_data.csv	Cleaned dataset
+model_comparison.csv / .png	Metrics table and cross-validated score chart
+per_class_f1.csv	F1 score per class
+eda_*.png	Exploratory charts
+confusion_matrix_gradient_boosting.png	Confusion matrix
+log_loss_comparison.png	Log loss per model
+Limitations
+One month and one police force, so results may not generalise.
+Imbalanced classes and only location-based features.
+Anonymised coordinates are shared by records of different crime types.
+Hyperparameters are not tuned.
 
-- The dataset covers only one month and one police-force area.
-- Crime categories are imbalanced.
-- Anonymized coordinates can be shared by records from different crime categories.
-- Only a small set of location-related features is used.
-- The test set is relatively small.
-- Different train-test splits make direct model comparisons less conclusive.
+This is an academic project. It is not for predicting individual behaviour or making policing decisions.
 
-The results are intended for academic analysis and model comparison, **not for predicting individual criminal behaviour or making policing decisions**.
+Future work
+Tune hyperparameters with nested cross-validation.
+Apply sample weights to Gradient Boosting.
+Add more months and contextual features.
+Author
 
-## Future Improvements
+Ansh Agarwal, B.Tech CSE, Lovely Professional University
 
-- Evaluate all classifiers on the same train-test split.
-- Use repeated stratified cross-validation.
-- Tune model hyperparameters.
-- Explore methods for handling class imbalance.
-- Incorporate additional temporal or contextual features where reliable data are available.
-- Evaluate performance separately for each crime category.
-
-## Author
-
-**Ansh Agarwal**  
-B.Tech Computer Science and Engineering  
-Lovely Professional University
-
-## License and Data
-
-Crime records are sourced from [Police.uk Open Data](https://data.police.uk/data/). Refer to the source's applicable data terms and attribution requirements before redistributing the dataset.
-
----
-
-*This project was developed for academic learning and experimentation in data analysis and machine learning.*
+Data: Police.uk. Check the source's terms and attribution requirements before redistributing it.
